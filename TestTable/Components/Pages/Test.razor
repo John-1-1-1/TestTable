@@ -1,0 +1,420 @@
+@page "/blazor-table-no-js"
+@using System.Collections.Generic
+@using System.Linq
+@inject IJSRuntime JSRuntime
+
+@rendermode InteractiveServer
+
+<PageTitle>Blazor Таблица (Без JS)</PageTitle>
+
+
+<script>
+    window.clipboard = {
+        copy: function (text) {
+            navigator.clipboard.writeText(text);
+        },
+        paste: async function () {
+            return await navigator.clipboard.readText();
+        }
+    };
+
+    window.touchHandler = {
+        enableTableTouchEvents: function (dotNetHelper, tableId) {
+            let isSelecting = false;
+            let pressTimer = null;
+            let startTouchClientY = 0;
+            const longPressDelay = 300; // Задержка для долгого нажатия в миллисекундах
+            const scrollThreshold = 10; // Порог в пикселях для прокрутки
+
+            const table = document.getElementById(tableId);
+            if (!table) return;
+
+            // Обработчик начала касания
+            document.body.addEventListener('touchstart', (e) => {
+                const cell = e.target.closest('td');
+                if (cell && cell.closest('table').id === tableId) {
+                    // Если коснулись ячейки нашей таблицы, сохраняем координаты и запускаем таймер
+                    startTouchClientY = e.touches[0].clientY;
+                    pressTimer = setTimeout(() => {
+                        isSelecting = true;
+                        const row = cell.parentElement.rowIndex - 1;
+                        const col = cell.cellIndex;
+                        dotNetHelper.invokeMethodAsync('HandleTouchStartFromJS', row, col);
+                    }, longPressDelay);
+                }
+            }, { passive: true }); // passive: true позволяет прокрутке работать изначально
+
+            // Обработчик движения пальца
+            document.body.addEventListener('touchmove', (e) => {
+                const currentTouchClientY = e.touches[0].clientY;
+                // Проверяем, было ли достаточное движение для прокрутки
+                if (Math.abs(currentTouchClientY - startTouchClientY) > scrollThreshold && pressTimer) {
+                    // Если движение было, отменяем таймер долгого нажатия
+                    clearTimeout(pressTimer);
+                    pressTimer = null;
+                }
+
+                if (isSelecting) {
+                    // Если уже идёт выделение, блокируем прокрутку
+                    e.preventDefault();
+                    const cell = document.elementFromPoint(e.touches[0].clientX, e.touches[0].clientY);
+                    if (cell && cell.closest('td') && cell.closest('table').id === tableId) {
+                        const row = cell.parentElement.rowIndex - 1;
+                        const col = cell.cellIndex;
+                        dotNetHelper.invokeMethodAsync('HandleTouchMoveFromJS', row, col);
+                    }
+                }
+            }, { passive: false }); // passive: false здесь, чтобы иметь возможность вызвать preventDefault
+
+            // Обработчик окончания касания
+            document.body.addEventListener('touchend', () => {
+                // Если таймер ещё не сработал, отменяем его
+                if (pressTimer) {
+                    clearTimeout(pressTimer);
+                    pressTimer = null;
+                }
+                // Если выделение уже началось, сообщаем Blazor о его окончании
+                if (isSelecting) {
+                    isSelecting = false;
+                    dotNetHelper.invokeMethodAsync('HandleTouchEndFromJS');
+                }
+            });
+
+            // Обработчик отмены касания для надёжности
+            document.body.addEventListener('touchcancel', () => {
+                if (pressTimer) {
+                    clearTimeout(pressTimer);
+                    pressTimer = null;
+                }
+                if (isSelecting) {
+                    isSelecting = false;
+                    dotNetHelper.invokeMethodAsync('HandleTouchEndFromJS');
+                }
+            });
+        }
+    };
+</script>
+
+<style>
+    .editing-input {
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .selectable-area {
+        user-select: none;
+    }
+
+    .selected-cell {
+        background-color: #aff7ff !important;
+    }
+
+    .button-container {
+        display: flex;
+        gap: 10px;
+        margin-top: 20px;
+    }
+</style>
+
+<div class="container mt-5">
+    <h1 class="mb-4">Редактируемая таблица (растягиваемое выделение)</h1>
+
+    <table id="my-table" class="table table-striped table-bordered selectable-area"
+           @onmouseup="HandleMouseUp">
+        <thead>
+            <tr>
+                <th>Имя</th>
+                <th>Фамилия</th>
+                <th>Возраст</th>
+                <th>Дата рождения</th>
+            </tr>
+        </thead>
+        <tbody>
+            @for (int rowIndex = 0; rowIndex < People.Count; rowIndex++)
+            {
+                var person = People[rowIndex];
+                <tr>
+                    @for (int cellIndex = 0; cellIndex < 4; cellIndex++)
+                    {
+                        var localRowIndex = rowIndex;
+                        var localCellIndex = cellIndex;
+                        var currentCellIsSelected = IsSelected(localRowIndex, localCellIndex);
+
+                        <td @key='@($"{localRowIndex}-{localCellIndex}")'
+                            class="@(currentCellIsSelected ? "selected-cell" : "")"
+                            @onmousedown="() => HandleMouseDown(localRowIndex, localCellIndex)"
+                            @onmouseenter="() => HandleMouseEnter(localRowIndex, localCellIndex)"
+                            @ondblclick="() => MakeEditable(localRowIndex, localCellIndex)">
+
+                            @if (EditingCellRow == localRowIndex && EditingCellCol == localCellIndex)
+                            {
+                                @switch (localCellIndex)
+                                {
+                                    case 0:
+                                        <input type="text" class="editing-input" @bind-value="person.FirstName" @onblur="StopEditing" />
+                                        break;
+                                    case 1:
+                                        <input type="text" class="editing-input" @bind-value="person.LastName" @onblur="StopEditing" />
+                                        break;
+                                    case 2:
+                                        <input type="number" class="editing-input" @bind-value="person.Age" @onblur="StopEditing" />
+                                        break;
+                                    case 3:
+                                        <input type="date" class="editing-input" @bind-value="person.DateOfBirth" @onblur="StopEditing" />
+                                        break;
+                                }
+                            }
+                            else
+                            {
+                                @GetCellValue(localRowIndex, localCellIndex)
+                            }
+                        </td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <div class="button-container">
+        <button class="btn btn-primary" @onclick="AddRow">Добавить строку</button>
+        <button class="btn btn-secondary" @onclick="CopyData" disabled="@(!IsSelectedRange)">Копировать</button>
+    </div>
+    <div class="button-container">
+        <button class="btn btn-secondary" @onclick="PasteData" disabled="@(!IsSelectedRange)">Вставить</button>
+        <button class="btn btn-danger" @onclick="ClearSelectedCells" disabled="@(!IsSelectedRange)">Очистить выделенное</button>
+    </div>
+</div>
+
+@code {
+    private List<Person> People = new List<Person>();
+
+    private int? EditingCellRow;
+    private int? EditingCellCol;
+
+    private int? StartRowIndex;
+    private int? StartCellIndex;
+    private int? EndRowIndex;
+    private int? EndCellIndex;
+    private bool IsSelecting = false;
+    private bool IsSelectedRange => StartRowIndex.HasValue && StartCellIndex.HasValue && EndRowIndex.HasValue && EndCellIndex.HasValue;
+
+    private DotNetObjectReference<Test> dotNetHelper;
+
+    protected override void OnInitialized()
+    {
+        People.Add(new Person { FirstName = "Иван", LastName = "Петров", Age = 30, DateOfBirth = new DateTime(1995, 1, 1) });
+        People.Add(new Person { FirstName = "Мария", LastName = "Смирнова", Age = 25, DateOfBirth = new DateTime(2000, 5, 10) });
+        People.Add(new Person { FirstName = "Алексей", LastName = "Иванов", Age = 45, DateOfBirth = new DateTime(1980, 8, 20) });
+
+        dotNetHelper = DotNetObjectReference.Create(this);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JSRuntime.InvokeVoidAsync("touchHandler.enableTableTouchEvents", dotNetHelper, "my-table");
+        }
+    }
+
+    public void Dispose()
+    {
+        dotNetHelper?.Dispose();
+    }
+
+    [JSInvokable]
+    public void HandleTouchStartFromJS(int rowIndex, int cellIndex)
+    {
+        IsSelecting = true;
+        StartRowIndex = rowIndex;
+        StartCellIndex = cellIndex;
+        EndRowIndex = rowIndex;
+        EndCellIndex = cellIndex;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void HandleTouchMoveFromJS(int rowIndex, int cellIndex)
+    {
+        if (IsSelecting)
+        {
+            EndRowIndex = rowIndex;
+            EndCellIndex = cellIndex;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public void HandleTouchEndFromJS()
+    {
+        IsSelecting = false;
+        StateHasChanged();
+    }
+
+    private void AddRow()
+    {
+        People.Add(new Person());
+    }
+
+    private void MakeEditable(int row, int col)
+    {
+        EditingCellRow = row;
+        EditingCellCol = col;
+    }
+
+    private void StopEditing()
+    {
+        EditingCellRow = null;
+        EditingCellCol = null;
+    }
+
+    private void HandleMouseDown(int rowIndex, int cellIndex)
+    {
+        IsSelecting = true;
+        StartRowIndex = rowIndex;
+        StartCellIndex = cellIndex;
+        EndRowIndex = rowIndex;
+        EndCellIndex = cellIndex;
+        StateHasChanged();
+    }
+
+    private void HandleMouseEnter(int rowIndex, int cellIndex)
+    {
+        if (IsSelecting)
+        {
+            EndRowIndex = rowIndex;
+            EndCellIndex = cellIndex;
+            StateHasChanged();
+        }
+    }
+
+    private void HandleMouseUp()
+    {
+        IsSelecting = false;
+    }
+    
+    private void ClearSelectedCells()
+    {
+        if (!IsSelectedRange) return;
+
+        var minRow = Math.Min(StartRowIndex!.Value, EndRowIndex!.Value);
+        var maxRow = Math.Max(StartRowIndex!.Value, EndRowIndex!.Value);
+        var minCol = Math.Min(StartCellIndex!.Value, EndCellIndex!.Value);
+        var maxCol = Math.Max(StartCellIndex!.Value, EndCellIndex!.Value);
+
+        for (int i = minRow; i <= maxRow; i++)
+        {
+            for (int j = minCol; j <= maxCol; j++)
+            {
+                SetCellValue(i, j, string.Empty);
+            }
+        }
+        StateHasChanged();
+    }
+    
+    private async Task CopyData()
+    {
+        if (!IsSelectedRange) return;
+
+        var minRow = Math.Min(StartRowIndex!.Value, EndRowIndex!.Value);
+        var maxRow = Math.Max(StartRowIndex!.Value, EndRowIndex!.Value);
+        var minCol = Math.Min(StartCellIndex!.Value, EndCellIndex!.Value);
+        var maxCol = Math.Max(StartCellIndex!.Value, EndCellIndex!.Value);
+
+        var data = new List<string>();
+        for (int i = minRow; i <= maxRow; i++)
+        {
+            var rowData = new List<string>();
+            for (int j = minCol; j <= maxCol; j++)
+            {
+                rowData.Add(GetCellValue(i, j));
+            }
+            data.Add(string.Join("\t", rowData));
+        }
+
+        var textToCopy = string.Join("\n", data);
+        await JSRuntime.InvokeVoidAsync("clipboard.copy", textToCopy);
+    }
+
+    private async Task PasteData()
+    {
+        if (!IsSelectedRange) return;
+
+        var textToPaste = await JSRuntime.InvokeAsync<string>("clipboard.paste");
+        
+        if (string.IsNullOrEmpty(textToPaste))
+        {
+            return;
+        }
+
+        var rowsToPaste = textToPaste.Split('\n');
+        
+        var startRow = StartRowIndex!.Value;
+        var startCol = StartCellIndex!.Value;
+
+        for (int i = 0; i < rowsToPaste.Length; i++)
+        {
+            var cellsToPaste = rowsToPaste[i].Split('\t');
+            var targetRowIndex = startRow + i;
+            if (targetRowIndex < People.Count)
+            {
+                for (int j = 0; j < cellsToPaste.Length; j++)
+                {
+                    var targetColIndex = startCol + j;
+                    if (targetColIndex < 4)
+                    {
+                        SetCellValue(targetRowIndex, targetColIndex, cellsToPaste[j]);
+                    }
+                }
+            }
+        }
+        StateHasChanged();
+    }
+    
+    private void SetCellValue(int row, int col, string value)
+    {
+        var person = People[row];
+        switch (col)
+        {
+            case 0: person.FirstName = value; break;
+            case 1: person.LastName = value; break;
+            case 2: if (int.TryParse(value, out var age)) person.Age = age; break;
+        }
+    }
+
+    private bool IsSelected(int rowIndex, int cellIndex)
+    {
+        if (!IsSelectedRange)
+        {
+            return false;
+        }
+
+        var minRow = Math.Min(StartRowIndex!.Value, EndRowIndex!.Value);
+        var maxRow = Math.Max(StartRowIndex!.Value, EndRowIndex!.Value);
+        var minCol = Math.Min(StartCellIndex!.Value, EndCellIndex!.Value);
+        var maxCol = Math.Max(StartCellIndex!.Value, EndCellIndex!.Value);
+
+        return rowIndex >= minRow && rowIndex <= maxRow && cellIndex >= minCol && cellIndex <= maxCol;
+    }
+
+    private string GetCellValue(int row, int col)
+    {
+        var person = People[row];
+        return col switch
+        {
+            0 => person.FirstName,
+            1 => person.LastName,
+            2 => person.Age.ToString(),
+            3 => person.DateOfBirth.ToString("yyyy-MM-dd"),
+            _ => string.Empty
+        };
+    }
+    
+    private class Person
+    {
+        public string FirstName { get; set; } = "Новое имя";
+        public string LastName { get; set; } = "Новая фамилия";
+        public int Age { get; set; }
+        public DateTime DateOfBirth { get; set; } = DateTime.Now;
+    }
+}

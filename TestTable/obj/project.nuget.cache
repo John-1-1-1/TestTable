@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "wNAdB2aK26g=",
+  "success": true,
+  "projectFilePath": "/home/john/RiderProjects/TestTable/TestTable/TestTable.csproj",
+  "expectedPackageFiles": [
+    "/home/john/.nuget/packages/microsoft.aspnetcore.app.ref/9.0.5/microsoft.aspnetcore.app.ref.9.0.5.nupkg.sha512"
+  ],
+  "logs": []
+}

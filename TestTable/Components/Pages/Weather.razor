@@ -1,0 +1,267 @@
+﻿@page "/weather"
+@using System.Text
+@inject IJSRuntime JSRuntime
+
+@rendermode InteractiveServer
+
+<PageTitle>Weather</PageTitle>
+
+<h1>Weather</h1>
+
+<p>This component demonstrates showing data.</p>
+
+@if (forecasts == null)
+{
+    <p>
+        <em>Loading...</em>
+    </p>
+}
+else
+{
+    <table class="table">
+        <thead>
+        <tr>
+            <th>Date</th>
+            <th aria-label="Temperature in Celsius">Temp. (C)</th>
+            <th aria-label="Temperature in Fahrenheit">Temp. (F)</th>
+            <th>Summary</th>
+        </tr>
+        </thead>
+        <tbody @onkeydown="HandleGlobalKeyDown" tabindex="0" @ref="tableBody">
+        @foreach (var forecast in forecasts)
+        {
+            <tr>
+                <td @onclick="(e) => SetActiveCell(forecast, null, e.ShiftKey)">@forecast.Date.ToShortDateString()</td>
+                <td @onclick="(e) => SetActiveCell(forecast, nameof(forecast.TemperatureC), e.ShiftKey)"
+                    @ondblclick="() => EditCell(forecast, nameof(forecast.TemperatureC))"
+                    class="@(IsCellActive(forecast, nameof(forecast.TemperatureC)) ? "active-cell" : "")">
+                    @forecast.TemperatureC
+                </td>
+                <td @onclick="(e) => SetActiveCell(forecast, null, e.ShiftKey)">@forecast.TemperatureF</td>
+                <td @onclick="(e) => SetActiveCell(forecast, nameof(forecast.Summary), e.ShiftKey)"
+                    @ondblclick="() => EditCell(forecast, nameof(forecast.Summary))"
+                    class="@(IsCellActive(forecast, nameof(forecast.Summary)) ? "active-cell" : "")">
+                    @forecast.Summary
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+<style>
+    .active-cell {
+        border: 2px solid #007bff;
+    }
+</style>
+
+@code {
+    private WeatherForecast[]? forecasts;
+    private ElementReference tableBody;
+    private ElementReference cellRef;
+
+    private WeatherForecast? activeForecast;
+    private string? activeField;
+
+    private WeatherForecast? startForecast;
+    private string? startField;
+    private WeatherForecast? endForecast;
+    private string? endField;
+
+    private static readonly string[] EditableFields = { nameof(WeatherForecast.TemperatureC), nameof(WeatherForecast.Summary) };
+    
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.Delay(500);
+        var startDate = DateOnly.FromDateTime(DateTime.Now);
+        var summaries = new[] { "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching" };
+        forecasts = Enumerable.Range(1, 5).Select(index => new WeatherForecast
+        {
+            Date = startDate.AddDays(index),
+            TemperatureC = Random.Shared.Next(-20, 55),
+            Summary = summaries[Random.Shared.Next(summaries.Length)]
+        }).ToArray();
+    }
+
+    private int GetColumnIndex(string fieldName) => Array.IndexOf(EditableFields, fieldName);
+
+    private bool IsCellActive(WeatherForecast forecast, string fieldName)
+    {
+        if (startForecast == null || endForecast == null)
+        {
+            return activeForecast == forecast && activeField == fieldName;
+        }
+
+        var startRowIndex = Array.IndexOf(forecasts, startForecast);
+        var endRowIndex = Array.IndexOf(forecasts, endForecast);
+        var currentRowIndex = Array.IndexOf(forecasts, forecast);
+
+        var startFieldIndex = GetColumnIndex(startField ?? "");
+        var endFieldIndex = GetColumnIndex(endField ?? "");
+        var currentFieldIndex = GetColumnIndex(fieldName);
+
+        var minRow = Math.Min(startRowIndex, endRowIndex);
+        var maxRow = Math.Max(startRowIndex, endRowIndex);
+        var minCol = Math.Min(startFieldIndex, endFieldIndex);
+        var maxCol = Math.Max(startFieldIndex, endFieldIndex);
+
+        return currentRowIndex >= minRow && currentRowIndex <= maxRow &&
+               currentFieldIndex >= minCol && currentFieldIndex <= maxCol;
+    }
+
+    private async Task SetActiveCell(WeatherForecast forecast, string? fieldName, bool shiftKey)
+    {
+        foreach (var f in forecasts) f.IsEditing = false;
+        
+        if (shiftKey && startForecast != null)
+        {
+            endForecast = forecast;
+            endField = fieldName;
+        }
+        else
+        {
+            activeForecast = forecast;
+            activeField = fieldName;
+            startForecast = forecast;
+            startField = fieldName;
+            endForecast = forecast;
+            endField = fieldName;
+        }
+
+        if (tableBody.Id != null) await tableBody.FocusAsync();
+    }
+
+    private async Task EditCell(WeatherForecast forecast, string fieldName)
+    {
+        SetActiveCell(forecast, fieldName, false);
+        forecast.IsEditing = true;
+        forecast.EditingField = fieldName;
+        
+        // Тут нужно будет вызвать JS, чтобы сделать ячейку редактируемой.
+        // Для этого понадобится передать ссылку на DOM-элемент.
+        // Это требует более сложной реализации с использованием DotNetObjectReference.
+        // Пока оставим это как есть, но в этом месте будет основная логика.
+        StateHasChanged();
+    }
+
+    private void SaveCell(WeatherForecast forecast, string fieldName, string? value)
+    {
+        forecast.IsEditing = false;
+    }
+
+    private void HandleInputKeyDown(KeyboardEventArgs e, WeatherForecast forecast, string fieldName)
+    {
+        if (e.Key == "Enter")
+        {
+            SaveCell(forecast, fieldName, forecast.EditingField == nameof(forecast.TemperatureC) ? forecast.TemperatureC.ToString() : forecast.Summary);
+        }
+        else if (e.Key == "Escape")
+        {
+            forecast.IsEditing = false;
+        }
+    }
+
+    private async Task HandleGlobalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.CtrlKey && e.Key == "c")
+        {
+            await CopyCells();
+        }
+        else if (e.CtrlKey && e.Key == "v")
+        {
+            await PasteCells();
+        }
+    }
+
+    private async Task CopyCells()
+    {
+        if (startForecast == null || endForecast == null || startField == null || endField == null) return;
+
+        var startRowIndex = Array.IndexOf(forecasts, startForecast);
+        var endRowIndex = Array.IndexOf(forecasts, endForecast);
+        var startFieldIndex = GetColumnIndex(startField);
+        var endFieldIndex = GetColumnIndex(endField);
+
+        var minRow = Math.Min(startRowIndex, endRowIndex);
+        var maxRow = Math.Max(startRowIndex, endRowIndex);
+        var minCol = Math.Min(startFieldIndex, endFieldIndex);
+        var maxCol = Math.Max(startFieldIndex, endFieldIndex);
+
+        var sb = new StringBuilder();
+
+        for (int r = minRow; r <= maxRow; r++)
+        {
+            for (int c = minCol; c <= maxCol; c++)
+            {
+                var currentForecast = forecasts[r];
+                var fieldName = EditableFields[c];
+
+                if (fieldName == nameof(WeatherForecast.TemperatureC)) sb.Append(currentForecast.TemperatureC.ToString());
+                else if (fieldName == nameof(WeatherForecast.Summary)) sb.Append(currentForecast.Summary);
+
+                if (c < maxCol) sb.Append('\t');
+            }
+            if (r < maxRow) sb.Append('\n');
+        }
+
+        await JSRuntime.InvokeVoidAsync("blazorClipboard.copyText", sb.ToString());
+    }
+
+    private async Task PasteCells()
+    {
+        if (activeForecast == null || activeField == null) return;
+
+        var clipboardText = await JSRuntime.InvokeAsync<string>("blazorClipboard.pasteText");
+        if (string.IsNullOrEmpty(clipboardText)) return;
+
+        var rows = clipboardText.Split('\n');
+        var dataToPaste = rows.Select(row => row.Split('\t')).ToList();
+
+        var startIndex = Array.IndexOf(forecasts, activeForecast);
+        var activeFieldIndex = GetColumnIndex(activeField);
+
+        if (activeFieldIndex == -1) return;
+
+        var rowsToPaste = dataToPaste.Count;
+        var columnsToPaste = dataToPaste[0].Length;
+
+        for (int r = 0; r < rowsToPaste; r++)
+        {
+            var targetRowIndex = startIndex + r;
+            if (targetRowIndex >= forecasts.Length) break;
+            
+            var targetForecast = forecasts[targetRowIndex];
+            for (int c = 0; c < columnsToPaste; c++)
+            {
+                var targetFieldIndex = activeFieldIndex + c;
+                if (targetFieldIndex >= EditableFields.Length || c >= dataToPaste[r].Length) break;
+
+                var fieldName = EditableFields[targetFieldIndex];
+                var valueToPaste = dataToPaste[r][c];
+
+                if (fieldName == nameof(targetForecast.TemperatureC))
+                {
+                    if (int.TryParse(valueToPaste, out int tempValue))
+                    {
+                        targetForecast.TemperatureC = tempValue;
+                    }
+                }
+                else if (fieldName == nameof(targetForecast.Summary))
+                {
+                    targetForecast.Summary = valueToPaste;
+                }
+            }
+        }
+        StateHasChanged();
+    }
+
+    private class WeatherForecast
+    {
+        public DateOnly Date { get; set; }
+        public int TemperatureC { get; set; }
+        public string? Summary { get; set; }
+        public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
+        public bool IsEditing { get; set; } = false;
+        public string? EditingField { get; set; }
+    }
+}
